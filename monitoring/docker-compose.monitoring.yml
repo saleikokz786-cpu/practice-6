@@ -1,0 +1,78 @@
+name: monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    ports: ["9090:9090"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts:/etc/prometheus/alerts:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring_net, app_net, mattermost_network]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    container_name: grafana
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      MM_WEBHOOK_URL: ${MM_WEBHOOK_URL:-http://mattermost:8065/api/v4/hooks/REPLACE_ME}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+    networks: [monitoring_net, mattermost_network]   # чтобы достучаться до Mattermost
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node_exporter:v1.8.1
+    container_name: node-exporter
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes: ["/:/host:ro,rslave"]
+    networks: [monitoring_net]
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    ports: ["9100:8080"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    privileged: true
+    networks: [monitoring_net]
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: postgres-exporter
+    environment:
+      DATA_SOURCE_NAME: postgresql://exporter:${PG_EXPORTER_PASSWORD}@app-db:5432/${DB_NAME:-appdb}?sslmode=disable
+    networks: [monitoring_net, app_net]
+    restart: unless-stopped
+
+networks:
+  monitoring_net:
+  app_net:
+    external: true
+    name: ${APP_NET_NAME:-prz2_app_net}
+  mattermost_network:
+    external: true
+    name: ${MM_NET_NAME:-mattermost_network}
+
+volumes:
+  prometheus_data:
+  grafana_data:
